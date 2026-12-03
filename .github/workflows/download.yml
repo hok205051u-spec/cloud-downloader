@@ -1,0 +1,36 @@
+name: Cloud URL to Telegram
+
+on:
+  workflow_dispatch:
+    inputs:
+      file_url:
+        description: 'Direct File URL'
+        required: true
+        type: string
+
+jobs:
+  download-and-send:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download file on GitHub cloud
+        run: |
+          mkdir -p downloads
+          cd downloads
+          FILENAME=$(basename "${{ github.event.inputs.file_url }}" | cut -d'?' -f1)
+          if [ -z "$FILENAME" ] || [ "$FILENAME" = "/" ]; then
+            FILENAME="downloaded_file"
+          fi
+          curl -L -J -o "$FILENAME" --fail "${{ github.event.inputs.file_url }}"
+          ls -lh
+
+      - name: Upload to Telegram servers
+        env:
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          FILE=$(ls downloads/* | head -n 1)
+          curl -F chat_id="$CHAT_ID" \
+               -F document=@"$FILE" \
+               -F caption="☁️ تم التحميل عبر السحاب. اضغط تحويل (Forward) لإرساله إلى Termux." \
+               "https://api.telegram.org/bot$BOT_TOKEN/sendDocument"
+               
