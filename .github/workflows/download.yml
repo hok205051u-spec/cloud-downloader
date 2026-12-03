@@ -1,36 +1,50 @@
-name: Cloud URL to Telegram
+name: Cloud Downloader
 
 on:
   workflow_dispatch:
     inputs:
       file_url:
-        description: 'Direct File URL'
+        description: 'Direct file URL'
         required: true
-        type: string
 
 jobs:
   download-and-send:
     runs-on: ubuntu-latest
     steps:
-      - name: Download file on GitHub cloud
+      - name: Download and Split if Large
         run: |
-          mkdir -p downloads
-          cd downloads
+          mkdir -p out
+          curl -L -s -S "${{ github.event.inputs.file_url }}" -o temp_file
+          
+          # استخراج اسم الملف الحقيقي من الرابط
           FILENAME=$(basename "${{ github.event.inputs.file_url }}" | cut -d'?' -f1)
           if [ -z "$FILENAME" ] || [ "$FILENAME" = "/" ]; then
-            FILENAME="downloaded_file"
+            FILENAME="downloaded_file.bin"
           fi
-          curl -L -J -o "$FILENAME" --fail "${{ github.event.inputs.file_url }}"
-          ls -lh
+          mv temp_file "$FILENAME"
+          
+          SIZE=$(stat -c%s "$FILENAME")
+          # إذا كان الحجم أكبر من 45 ميجابايت يتم تقسيمه لأجزاء
+          if [ "$SIZE" -gt 47185920 ]; then
+            split -b 45M -d -a 3 "$FILENAME" "out/${FILENAME}.part"
+            rm "$FILENAME"
+          else
+            mv "$FILENAME" "out/$FILENAME"
+          fi
 
-      - name: Upload to Telegram servers
+      - name: Send to Telegram
         env:
           BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
         run: |
-          FILE=$(ls downloads/* | head -n 1)
-          curl -F chat_id="$CHAT_ID" \
-               -F document=@"$FILE" \
-               -F caption="☁️ تم التحميل عبر السحاب. اضغط تحويل (Forward) لإرساله إلى Termux." \
-               "https://api.telegram.org/bot$BOT_TOKEN/sendDocument"
-               
+          TOTAL=$(ls out | wc -l)
+          COUNT=0
+          for f in out/*; do
+            COUNT=$((COUNT + 1))
+            curl -s -F chat_id="$CHAT_ID" \
+                 -F document=@"$f" \
+                 -F caption="PART:$COUNT/$TOTAL" \
+                 "https://api.telegram.org/bot$BOT_TOKEN/sendDocument" > /dev/null
+            sleep 2
+          done
+          
